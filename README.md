@@ -747,7 +747,7 @@ Para reproducir el despliegue se necesitan una cuenta AWS con permisos apropiado
 
 ---
 
-## 20. Trabajo futuor
+## 20. Trabajo futuro
 
 Entre las posibles ampliaciones del proyecto se encuentran:
 
