@@ -1,0 +1,106 @@
+
+services:
+
+  asset-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${ASSET_DB_NAME}
+      POSTGRES_USER: ${ASSET_DB_USER}
+      POSTGRES_PASSWORD: ${ASSET_DB_PASSWORD}
+    volumes:
+      - /data/cloudmaint/postgres-assets:/var/lib/postgresql/data:Z
+    networks:
+      - asset-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ASSET_DB_USER} -d ${ASSET_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  asset-service:
+    image: ghcr.io/andrescstro/cloudmaint-asset-service:latest
+    restart: unless-stopped
+    environment:
+      ASSET_DB_URL: jdbc:postgresql://asset-db:5432/${ASSET_DB_NAME}
+      ASSET_DB_USER: ${ASSET_DB_USER}
+      ASSET_DB_PASSWORD: ${ASSET_DB_PASSWORD}
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx512m"
+    depends_on:
+      asset-db:
+        condition: service_healthy
+    networks:
+      - asset-net
+      - service-net
+
+  incident-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${INCIDENT_DB_NAME}
+      POSTGRES_USER: ${INCIDENT_DB_USER}
+      POSTGRES_PASSWORD: ${INCIDENT_DB_PASSWORD}
+    volumes:
+      - /data/cloudmaint/postgres-incidents:/var/lib/postgresql/data:Z
+    networks:
+      - incident-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${INCIDENT_DB_USER} -d ${INCIDENT_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - /data/cloudmaint/redis:/data:Z
+    networks:
+      - incident-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  incident-service:
+    image: ghcr.io/andrescstro/cloudmaint-incident-service:latest
+    restart: unless-stopped
+    environment:
+      INCIDENT_DB_URL: jdbc:postgresql://incident-db:5432/${INCIDENT_DB_NAME}
+      INCIDENT_DB_USER: ${INCIDENT_DB_USER}
+      INCIDENT_DB_PASSWORD: ${INCIDENT_DB_PASSWORD}
+      ASSET_SERVICE_URL: http://asset-service:8081
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx512m"
+    depends_on:
+      incident-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      asset-service:
+        condition: service_started
+    networks:
+      - incident-net
+      - service-net
+
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    ports:
+      - "8082:8082"
+    volumes:
+      - ./deploy/aws/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/aws/web:/usr/share/nginx/html:ro
+    depends_on:
+      - asset-service
+      - incident-service
+    networks:
+      - service-net
+
+networks:
+  asset-net:
+  incident-net:
+  service-net:
