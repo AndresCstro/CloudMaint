@@ -1,0 +1,12 @@
+module.network.aws_internet_gateway.main
+module.network.aws_route.public_internet
+module.network.aws_route_table.private
+module.network.aws_route_table.public
+module.network.aws_route_table_association.private
+module.network.aws_route_table_association.public
+module.network.aws_security_group.cloudmaint
+module.network.aws_subnet.private
+module.network.aws_subnet.public
+module.network.aws_vpc.main
+module.network.aws_vpc_security_group_egress_rule.outbound
+module.network.aws_vpc_security_group_ingress_rule.web
