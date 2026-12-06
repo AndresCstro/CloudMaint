@@ -2,20 +2,22 @@
 
 **Plataforma Cloud-Native para la gestión inteligente de incidencias y mantenimiento de instalaciones técnicas**
 
-Proyecto desarrollado para la asignatura **Cloud Computing: Fundamentos e Infraestructuras** del Máster Universitario en Ingeniería Informática de la Universidad de Granada.
+Proyecto desarrollado para la asignatura **Cloud Computing: Fundamentos e Infraestructuras** del Máster Universitario en Ingeniería Informática de la **Universidad de Granada (UGR)**.
+
+Repositorio: [AndresCstro/CloudMaint](https://github.com/AndresCstro/CloudMaint).
 
 ---
 
 ## 1. Descripción del dominio
 
-CloudMaint es una aplicación Cloud-Native orientada a organizaciones que gestionan instalaciones y activos técnicos, como instalaciones eléctricas, climatización, protección contra incendios, instalaciones fotovoltaicas, sistemas de bombeo o equipamiento industrial.
+CloudMaint es una aplicación orientada a organizaciones que gestionan instalaciones y activos técnicos, como instalaciones eléctricas, climatización, protección contra incendios, instalaciones fotovoltaicas, sistemas de bombeo o equipamiento industrial.
 
-El sistema pretende mejorar la gestión de incidencias de mantenimiento evitando que su prioridad dependa únicamente del orden de llegada o de una valoración subjetiva realizada por el usuario.
+El sistema pretende mejorar la gestión de incidencias de mantenimiento evitando que su prioridad dependa exclusivamente del orden de llegada o de una valoración subjetiva.
 
-CloudMaint diferencia entre:
+CloudMaint diferencia dos conceptos:
 
-- **Criticidad del activo:** importancia que tiene el activo para la organización y que es definida por el responsable que registra dicho activo.
-- **Gravedad de la incidencia:** grado de afectación producido por una avería concreta y calculado automáticamente por el sistema.
+- **Criticidad del activo:** importancia del activo para la organización, definida al registrarlo.
+- **Gravedad de la incidencia:** grado de afectación provocado por una avería concreta, calculado automáticamente.
 
 La lógica principal es:
 
@@ -33,220 +35,164 @@ Fecha límite
 Evaluación del cumplimiento
 ```
 
-El **SLA (Service Level Agreement)** establece el tiempo máximo previsto para resolver una incidencia.
-
-Cuando una incidencia es resuelta, CloudMaint compara automáticamente la fecha real de resolución con la fecha límite y determina si el SLA ha sido cumplido.
+El **SLA (Service Level Agreement)** establece el tiempo máximo previsto para resolver una incidencia. Al resolverla, CloudMaint compara la fecha efectiva de resolución con la fecha límite y determina si se ha cumplido.
 
 ---
 
 ## 2. Estado actual del proyecto
 
-En el **Hito 2** se ha desarrollado y desplegado localmente una primera versión funcional de CloudMaint formada por dos microservicios independientes:
+Se han completado los **Hitos 2 y 3**:
 
-- `asset-service`
-- `incident-service`
+| Hito | Trabajo realizado | Estado |
+|---|---|---|
+| Hito 2 | Microservicios, Docker, Docker Compose, pruebas, integración continua y publicación en GHCR | Completado |
+| Hito 3 | Infraestructura AWS con Terraform, estado remoto, despliegue, persistencia, reconciliación y destrucción | Completado |
 
-El sistema permite actualmente:
+La aplicación dispone de dos microservicios independientes:
 
-- registrar y consultar activos técnicos;
-- modificar los datos de un activo;
-- registrar incidencias asociadas a activos existentes;
-- calcular automáticamente la gravedad de una incidencia;
-- obtener la criticidad del activo mediante comunicación entre microservicios;
-- calcular automáticamente la prioridad;
-- asignar automáticamente un SLA;
-- calcular la fecha límite de resolución;
-- actualizar el estado de una incidencia;
-- registrar automáticamente su fecha de resolución;
-- evaluar automáticamente el cumplimiento del SLA;
-- ejecutar todo el sistema mediante Docker Compose;
-- validar el proyecto mediante integración continua con GitHub Actions;
-- construir y publicar imágenes de los microservicios en GitHub Container Registry.
+- `asset-service`, responsable de gestionar activos técnicos.
+- `incident-service`, responsable de gestionar incidencias, prioridades y SLA.
 
-Adicionalmente, se ha incorporado una interfaz web sencilla para facilitar la demostración del funcionamiento del sistema.
+El sistema permite registrar, consultar y modificar activos; crear incidencias; calcular su gravedad, prioridad y SLA; actualizar su estado; y comprobar el cumplimiento del plazo de resolución. Incorpora una interfaz web auxiliar para realizar estas operaciones.
+
+En el Hito 3 se desplegó y probó CloudMaint en **AWS, región `eu-south-2` (Madrid)**, mediante una instancia EC2 y almacenamiento EBS. Después de verificar el funcionamiento y el *Reconciler Pattern*, se ejecutó **`terraform destroy`**, eliminando los 18 recursos gestionados. **Actualmente no existe un entorno AWS activo de esta práctica**; permanecen el código y las evidencias del despliegue.
+
+Para consultar el trabajo completo: [Documentación del Hito 3](docs/hito3/README.md).
 
 ---
 
-## 3. Arquitectura
+## 3. Arquitectura de la aplicación
 
-CloudMaint utiliza una arquitectura distribuida basada en dos microservicios independientes.
+CloudMaint utiliza una arquitectura basada en dos microservicios con responsabilidades independientes. Cada servicio gestiona su propia base de datos PostgreSQL. `incident-service` consulta `asset-service` mediante REST para obtener la criticidad del activo asociado a una incidencia.
 
 ```mermaid
 flowchart TB
+    U[Navegador / cliente]
+    IS[Incident Service :8082]
+    AS[Asset Service :8081]
+    ADB[(PostgreSQL: assetdb)]
+    IDB[(PostgreSQL: incidentdb)]
+    R[(Redis)]
 
-    U[Navegador / Cliente]
-
-    U -->|HTTP / JSON| IS[Incident Service :8082]
-    U -->|HTTP / JSON| AS[Asset Service :8081]
-
+    U -->|HTTP / JSON| IS
+    U -->|HTTP / JSON| AS
     IS -->|REST / JSON| AS
-
-    AS --> ADB[(Asset PostgreSQL)]
-    IS --> IDB[(Incident PostgreSQL)]
-    IS --> R[(Redis)]
+    AS --> ADB
+    IS --> IDB
+    IS -.->|Infraestructura disponible| R
 ```
 
 ### Asset Service
 
-Responsable de gestionar los activos técnicos.
-
 Funciones principales:
 
-- registrar activos;
-- consultar activos;
-- modificar sus datos;
-- almacenar tipo, ubicación, estado y criticidad;
-- proporcionar información de los activos a otros servicios.
+- Registrar activos técnicos.
+- Consultar el listado y los detalles de un activo.
+- Modificar sus datos.
+- Mantener su tipo, ubicación, estado y criticidad.
+- Proporcionar información a otros servicios mediante REST.
 
 ### Incident Service
 
-Responsable de gestionar las incidencias y la principal lógica de negocio.
-
 Funciones principales:
 
-- registrar incidencias;
-- calcular la gravedad;
-- consultar la criticidad del activo mediante `Asset Service`;
-- calcular la prioridad;
-- asignar el SLA;
-- calcular la fecha límite;
-- gestionar el estado de las incidencias;
-- registrar la fecha de resolución;
-- evaluar el cumplimiento del SLA.
+- Registrar incidencias asociadas a activos existentes.
+- Consultar la criticidad del activo desde `asset-service`.
+- Calcular la gravedad y la prioridad de intervención.
+- Asignar un SLA y calcular la fecha límite.
+- Gestionar los cambios de estado.
+- Registrar la fecha de resolución.
+- Evaluar automáticamente el cumplimiento del SLA.
 
-### Persistencia
+### Persistencia y comunicación
 
-Cada microservicio es propietario de su propia base de datos PostgreSQL:
+Cada microservicio utiliza su propia base de datos:
 
 ```text
 Asset Service
-    └── assetdb
+    └── assetdb (PostgreSQL)
 
 Incident Service
-    └── incidentdb
+    └── incidentdb (PostgreSQL)
 ```
 
-Un microservicio no accede directamente a las tablas del otro.
+Un microservicio no accede directamente a las tablas del otro. La comunicación entre ambos se realiza mediante APIs REST.
 
-La comunicación entre servicios se realiza mediante APIs REST.
-
-### Redis
-
-El entorno local incluye una instancia de **Redis** asociada a `Incident Service`.
-
-Redis queda disponible como infraestructura para incorporar mecanismos de caché y optimización en posteriores iteraciones del proyecto.
+El entorno incorpora **Redis** como infraestructura disponible para futuras optimizaciones; **no se presenta como un mecanismo de caché funcional ya implementado**.
 
 ---
 
 ## 4. Lógica de negocio
 
-### Gravedad de una incidencia
+### Gravedad de la incidencia
 
-La gravedad se calcula automáticamente utilizando:
+Se calcula automáticamente combinando:
 
-- impacto sobre el servicio;
-- impacto sobre la seguridad;
-- existencia de una solución temporal.
+- Impacto sobre el servicio.
+- Impacto sobre la seguridad.
+- Existencia de una solución temporal.
 
-Los niveles posibles son:
-
-```text
-LOW
-MEDIUM
-HIGH
-CRITICAL
-```
+Los niveles son `LOW`, `MEDIUM`, `HIGH` y `CRITICAL`.
 
 ### Prioridad
 
-La prioridad se obtiene combinando:
+La prioridad depende conjuntamente de la gravedad de la incidencia y de la criticidad del activo:
 
 ```text
 Severity + Criticality → Priority
 ```
 
-Los niveles posibles son:
-
-```text
-LOW
-MEDIUM
-HIGH
-CRITICAL
-```
+Los niveles de prioridad también son `LOW`, `MEDIUM`, `HIGH` y `CRITICAL`.
 
 ### SLA
 
-El SLA se asigna automáticamente según la prioridad:
-
-| Prioridad | SLA |
+| Prioridad | SLA asignado |
 |---|---:|
 | `LOW` | 72 horas |
 | `MEDIUM` | 24 horas |
 | `HIGH` | 8 horas |
 | `CRITICAL` | 2 horas |
 
-La fecha límite se calcula automáticamente a partir del momento de creación de la incidencia.
+La fecha límite se calcula automáticamente a partir de la fecha de creación de la incidencia.
 
-### Estados de una incidencia
-
-El ciclo de vida utilizado es:
+### Ciclo de vida
 
 ```text
-OPEN
-  ↓
-IN_PROGRESS
-  ↓
-RESOLVED
-  ↓
-CLOSED
+OPEN → IN_PROGRESS → RESOLVED → CLOSED
 ```
 
-Cuando una incidencia pasa a `RESOLVED`, CloudMaint registra automáticamente `resolvedAt`.
-
-### Cumplimiento del SLA
-
-Al resolver una incidencia:
+Cuando una incidencia pasa a `RESOLVED`, el sistema registra `resolvedAt` y evalúa su cumplimiento:
 
 ```text
-resolvedAt <= deadline
-        ↓
-WITHIN_SLA
+resolvedAt <= deadline → WITHIN_SLA
+resolvedAt > deadline  → BREACHED
 ```
 
-```text
-resolvedAt > deadline
-        ↓
-BREACHED
-```
-
-El estado del SLA es calculado automáticamente por CloudMaint y no es proporcionado por el cliente.
+El estado del SLA lo determina CloudMaint, no el cliente que realiza la petición.
 
 ---
 
 ## 5. API REST
 
+En el **entorno local**, los microservicios se exponen en los puertos `8081` y `8082`. En el despliegue de AWS se utilizó Nginx como proxy inverso, con un único punto de entrada en el puerto `8082` y rutas `/api/assets` y `/api/incidents`.
+
 ### Asset Service
 
-Disponible en:
-
-```text
-http://localhost:8081
-```
+URL local: `http://localhost:8081`.
 
 | Método | Endpoint | Descripción |
 |---|---|---|
 | `POST` | `/api/assets` | Registrar un activo |
-| `GET` | `/api/assets` | Obtener todos los activos |
-| `GET` | `/api/assets/{id}` | Obtener un activo |
-| `PUT` | `/api/assets/{id}` | Modificar los datos de un activo |
+| `GET` | `/api/assets` | Consultar todos los activos |
+| `GET` | `/api/assets/{id}` | Consultar un activo |
+| `PUT` | `/api/assets/{id}` | Modificar un activo |
 
-#### Crear un activo
+Ejemplo de creación:
 
 ```http
 POST /api/assets
+Content-Type: application/json
 ```
-
-Ejemplo:
 
 ```json
 {
@@ -257,7 +203,7 @@ Ejemplo:
 }
 ```
 
-Respuesta:
+Respuesta orientativa:
 
 ```json
 {
@@ -270,48 +216,27 @@ Respuesta:
 }
 ```
 
-La criticidad es definida por la organización responsable del activo.
-
 El identificador se genera automáticamente y el estado inicial es `ACTIVE`.
 
-#### Modificar un activo
-
-```http
-PUT /api/assets/{id}
-```
-
-La actualización utiliza un DTO específico (`UpdateAssetRequest`), evitando que el cliente pueda modificar mediante este endpoint campos como el identificador o el estado.
-
-Si se solicita un activo inexistente, la API devuelve:
-
-```text
-404 Not Found
-```
-
----
+La actualización mediante `PUT` utiliza el DTO `UpdateAssetRequest`, que evita modificar campos como el identificador o el estado. La consulta de un activo inexistente devuelve `404 Not Found`.
 
 ### Incident Service
 
-Disponible en:
-
-```text
-http://localhost:8082
-```
+URL local: `http://localhost:8082`.
 
 | Método | Endpoint | Descripción |
 |---|---|---|
 | `POST` | `/api/incidents` | Registrar una incidencia |
-| `GET` | `/api/incidents` | Obtener todas las incidencias |
-| `GET` | `/api/incidents/{id}` | Obtener una incidencia |
-| `PATCH` | `/api/incidents/{id}/status` | Modificar el estado |
+| `GET` | `/api/incidents` | Consultar todas las incidencias |
+| `GET` | `/api/incidents/{id}` | Consultar una incidencia |
+| `PATCH` | `/api/incidents/{id}/status` | Modificar su estado |
 
-#### Crear una incidencia
+Ejemplo de creación:
 
 ```http
 POST /api/incidents
+Content-Type: application/json
 ```
-
-Ejemplo:
 
 ```json
 {
@@ -323,36 +248,14 @@ Ejemplo:
 }
 ```
 
-CloudMaint obtiene la criticidad del activo desde `Asset Service` y calcula automáticamente la gravedad, prioridad y SLA.
+La respuesta incluye los resultados calculados por el sistema: `severity`, `priority`, `slaHours`, `deadline` y `status`, entre otros campos.
 
-Ejemplo de respuesta:
-
-```json
-{
-  "id": 2,
-  "assetId": 1,
-  "description": "Disparo recurrente del interruptor general",
-  "serviceImpact": "DEGRADED",
-  "safetyImpact": "POTENTIAL",
-  "workaround": "PARTIAL",
-  "severity": "MEDIUM",
-  "priority": "HIGH",
-  "status": "OPEN",
-  "slaHours": 8,
-  "createdAt": "2026-11-24T17:29:00",
-  "deadline": "2026-11-25T01:29:00",
-  "resolvedAt": null,
-  "slaStatus": null
-}
-```
-
-#### Actualizar el estado
+Para actualizar una incidencia:
 
 ```http
-PATCH /api/incidents/{id}/status
+PATCH /api/incidents/1/status
+Content-Type: application/json
 ```
-
-Ejemplo:
 
 ```json
 {
@@ -360,48 +263,37 @@ Ejemplo:
 }
 ```
 
-Al pasar a `RESOLVED`, CloudMaint establece automáticamente la fecha de resolución y determina el cumplimiento del SLA.
+En la transición a `RESOLVED` se registra la fecha de resolución y se determina el cumplimiento del SLA.
 
 ---
 
 ## 6. Contenerización
 
-Cada microservicio dispone de su propio `Dockerfile`.
+Cada microservicio dispone de su propio `Dockerfile` y utiliza una construcción **multi-stage**:
 
-Se utilizan construcciones **multi-stage**:
+1. Etapa de compilación con Java 21 JDK y Maven.
+2. Etapa de ejecución con Java 21 JRE.
 
-1. una etapa de compilación basada en JDK;
-2. una etapa de ejecución basada en JRE.
+Características principales:
 
-Entre las medidas utilizadas se encuentran:
+- Imágenes basadas en Alpine.
+- Separación entre compilación y ejecución.
+- Reutilización de caché de dependencias Maven.
+- Ejecución mediante un usuario sin privilegios (`UID 10001`).
+- Exposición del puerto de cada aplicación: `8081` y `8082`.
 
-- Java 21;
-- imágenes Alpine;
-- separación entre compilación y ejecución;
-- caché de dependencias Maven;
-- ejecución mediante usuario no privilegiado;
-- exposición únicamente del puerto correspondiente al servicio.
-
-Puertos:
+Las imágenes construidas por GitHub Actions se publican en GitHub Container Registry (GHCR):
 
 ```text
-asset-service    → 8081
-incident-service → 8082
+ghcr.io/andrescstro/cloudmaint-asset-service:latest
+ghcr.io/andrescstro/cloudmaint-incident-service:latest
 ```
 
 ---
 
 ## 7. Entorno local con Docker Compose
 
-El archivo:
-
-```text
-compose.yaml
-```
-
-permite levantar el entorno completo de forma reproducible.
-
-Actualmente se ejecutan cinco contenedores:
+El archivo [`compose.yaml`](compose.yaml) permite arrancar el entorno local completo con **cinco contenedores**:
 
 ```text
 asset-service
@@ -411,48 +303,24 @@ incident-db
 redis
 ```
 
-Se utilizan redes virtuales independientes para aislar los distintos componentes:
+La configuración incorpora las redes Docker `asset-net`, `incident-net` y `service-net`, además de volúmenes persistentes para PostgreSQL y Redis.
 
-```text
-asset-net
-incident-net
-service-net
-```
-
-También se utilizan volúmenes persistentes para las bases de datos y Redis.
-
-### Variables de entorno
-
-El repositorio incluye:
-
-```text
-.env.example
-```
-
-con las variables necesarias para ejecutar el proyecto sin almacenar credenciales reales en Git.
-
-El archivo local:
-
-```text
-.env
-```
-
-está excluido del repositorio mediante `.gitignore`.
+El repositorio incluye [`.env.example`](.env.example) como plantilla de variables de entorno. El archivo real `.env` se excluye de Git mediante `.gitignore`.
 
 ---
 
 ## 8. Ejecución local
 
-### 1. Clonar el repositorio
+### Clonar el repositorio
 
 ```bash
 git clone https://github.com/AndresCstro/CloudMaint.git
 cd CloudMaint
 ```
 
-### 2. Crear el archivo de variables de entorno
+### Crear la configuración local
 
-En Windows:
+En Windows (CMD):
 
 ```cmd
 copy .env.example .env
@@ -464,33 +332,28 @@ En Linux/macOS:
 cp .env.example .env
 ```
 
-Los valores del archivo `.env` pueden modificarse para el entorno local.
+Revisar las variables de bases de datos del archivo `.env` antes de iniciar el entorno.
 
-### 3. Construir y arrancar el sistema
+### Arrancar y comprobar
 
 ```bash
-docker compose up --build
+docker compose up --build -d
+docker compose ps
 ```
 
-Cuando todos los servicios estén disponibles:
+Accesos locales:
 
-```text
-Asset Service:
-http://localhost:8081
+- Interfaz web: `http://localhost:8082/`.
+- API de activos: `http://localhost:8081/api/assets`.
+- API de incidencias: `http://localhost:8082/api/incidents`.
 
-Incident Service:
-http://localhost:8082
-```
-
-### 4. Detener el sistema
+### Detener
 
 ```bash
 docker compose down
 ```
 
-Los datos persistidos se mantienen.
-
-Para eliminar también los volúmenes:
+El comando conserva los volúmenes persistentes. Para eliminar también los datos del entorno local:
 
 ```bash
 docker compose down -v
@@ -500,57 +363,30 @@ docker compose down -v
 
 ## 9. Interfaz web auxiliar
 
-Se ha incorporado una interfaz web sencilla para facilitar la demostración y presentación del funcionamiento de CloudMaint.
+Se ha desarrollado una interfaz con **HTML, CSS y JavaScript** para facilitar la demostración del funcionamiento de CloudMaint.
 
-Está disponible en:
+Permite visualizar y registrar activos; visualizar y registrar incidencias; consultar la gravedad, prioridad y SLA; cambiar estados; y observar el cumplimiento de los plazos.
 
-```text
-http://localhost:8082/
-```
+En local, la interfaz se sirve desde los recursos estáticos de `incident-service`, disponibles en `http://localhost:8082/`. El acceso a `asset-service` se configura mediante CORS para ese origen local.
 
-La interfaz permite:
-
-- visualizar activos;
-- registrar nuevos activos;
-- visualizar incidencias;
-- registrar incidencias;
-- consultar gravedad, prioridad y SLA;
-- iniciar una incidencia;
-- resolverla;
-- cerrarla;
-- visualizar el cumplimiento del SLA.
-
-El frontend se implementa mediante:
-
-```text
-HTML
-CSS
-JavaScript
-```
-
-y se sirve como recurso estático desde `Incident Service`.
-
-`Asset Service` permite mediante CORS las peticiones procedentes de la interfaz alojada en `localhost:8082`.
+Para AWS se preparó una copia de la interfaz en [`deploy/aws/web/`](deploy/aws/web/) que utiliza rutas relativas (`/api/assets` y `/api/incidents`). Nginx redirige cada ruta al microservicio correspondiente, de modo que no es necesario exponer el puerto `8081` al navegador.
 
 > La interfaz web ha sido generada con ayuda de inteligencia artificial mediante GPT-5.6 Sol. Se ha incluido únicamente como apoyo visual para facilitar la presentación de la práctica, ya que el desarrollo frontend no constituye el objetivo principal del proyecto.
 
 ---
 
-## 10. Pruebas
-
-Los dos microservicios disponen de pruebas automatizadas.
+## 10. Pruebas automatizadas
 
 ### Asset Service
 
-Las pruebas verifican, entre otros aspectos:
+Se verifican, entre otros comportamientos:
 
-- creación de activos;
-- consulta de activos;
-- búsqueda por identificador;
-- gestión de activos inexistentes;
-- actualización de activos.
+- Creación y consulta de activos.
+- Búsqueda por identificador.
+- Tratamiento de activos inexistentes.
+- Actualización de los datos de un activo.
 
-Ejecutar en Windows:
+En Windows:
 
 ```cmd
 cd asset-service
@@ -566,15 +402,13 @@ cd asset-service
 
 ### Incident Service
 
-Las pruebas verifican, entre otros aspectos:
+Se comprueban, entre otros casos:
 
-- cálculo de gravedad;
-- cálculo de prioridad;
-- asignación de SLA;
-- actualización del estado;
-- registro de la fecha de resolución;
-- cumplimiento del SLA;
-- incumplimiento del SLA.
+- Cálculo de gravedad y prioridad.
+- Asignación de SLA.
+- Actualización del estado.
+- Registro de la fecha de resolución.
+- Cumplimiento e incumplimiento del SLA.
 
 En Windows:
 
@@ -592,101 +426,46 @@ cd incident-service
 
 ---
 
-## 11. Integración continua
+## 11. Integración continua y publicación de imágenes
 
-El proyecto utiliza **GitHub Actions** mediante:
+El pipeline se define en [`.github/workflows/ci.yml`](.github/workflows/ci.yml) y se ejecuta en eventos `push` a `main` y `pull_request` hacia `main`.
 
-```text
-.github/workflows/ci.yml
-```
+Incluye:
 
-El workflow se ejecuta en:
+1. Análisis de código Java mediante Checkstyle.
+2. Análisis de los Dockerfiles mediante Hadolint.
+3. Validación de `compose.yaml`.
+4. Pruebas automatizadas de ambos microservicios con sus dependencias.
+5. Construcción de imágenes Docker.
+6. Publicación de las imágenes en GHCR **únicamente tras un `push` válido a `main`**.
 
-```text
-push → main
-pull_request → main
-```
+En Pull Requests se construyen las imágenes para validación, pero no se publican en el registro.
 
-El pipeline realiza las siguientes validaciones:
-
-```text
-Código
-  ↓
-Checkstyle
-  ↓
-Hadolint
-  ↓
-Validación de Docker Compose
-  ↓
-Tests de Asset Service
-  ↓
-Tests de Incident Service
-  ↓
-Build de imágenes Docker
-  ↓
-Publicación en GHCR
-```
-
-### Calidad de código
-
-Se utiliza:
-
-- **Checkstyle** para código Java;
-- **Hadolint** para los Dockerfiles.
-
-### Pruebas
-
-GitHub Actions levanta las dependencias necesarias para ejecutar automáticamente las pruebas de ambos microservicios.
-
-### Publicación de imágenes
-
-Tras un `push` válido sobre `main`, las imágenes se publican en **GitHub Container Registry (GHCR)**.
-
-Imágenes:
-
-```text
-ghcr.io/andrescstro/cloudmaint-asset-service
-ghcr.io/andrescstro/cloudmaint-incident-service
-```
-
-Se generan etiquetas asociadas al commit y una etiqueta `latest`.
+Las imágenes disponen de la etiqueta `latest` y etiquetas vinculadas al SHA del commit.
 
 ---
 
 ## 12. Justificación Cloud según NIST SP 800-145
 
-CloudMaint se diseña para aprovechar las cinco características esenciales de la computación en la nube definidas por NIST.
-
 ### Autoservicio bajo demanda
 
-Los recursos necesarios para ejecutar la aplicación pueden aprovisionarse y modificarse de forma automatizada.
+Terraform permite definir y aprovisionar infraestructura en AWS mediante comandos y configuración declarativa, sin realizar manualmente la creación de cada recurso.
 
 ### Acceso amplio a la red
 
-Las funcionalidades se proporcionan mediante APIs REST utilizando HTTP/HTTPS, permitiendo el acceso desde aplicaciones web, móviles u otros sistemas.
+Las funcionalidades se exponen mediante APIs REST. Durante la prueba en AWS, Nginx ofreció un punto de entrada HTTP en el puerto `8082`, limitado por un Security Group a una dirección IPv4 autorizada. El despliegue de laboratorio **no incluía TLS ni autenticación de usuarios finales**.
 
 ### Agrupación común de recursos
 
-Los recursos de procesamiento, almacenamiento y red pueden ser proporcionados mediante infraestructura cloud compartida y virtualizada.
+AWS proporciona recursos de red, cómputo y almacenamiento sobre su infraestructura compartida. Los contenedores de CloudMaint utilizan la capacidad asignada a la instancia EC2.
 
 ### Elasticidad rápida
 
-Los microservicios pueden escalar de forma independiente.
-
-Por ejemplo, un incremento del número de incidencias podría requerir aumentar las instancias de `Incident Service` sin necesidad de escalar `Asset Service` en la misma proporción.
+La arquitectura basada en microservicios facilita una futura evolución hacia el escalado diferenciado. **El despliegue del Hito 3 utilizó una sola instancia EC2 y no implementó autoescalado**, por lo que la elasticidad automática queda como mejora futura.
 
 ### Servicio medido
 
-Pueden monitorizarse recursos como:
-
-- CPU;
-- memoria;
-- almacenamiento;
-- tráfico de red;
-- número de peticiones;
-- número de instancias desplegadas.
-
-Esto permitirá relacionar el consumo de recursos con el coste operativo.
+AWS permite observar el consumo de recursos de cómputo, almacenamiento y tráfico. En el Hito 3 se destruyó la infraestructura al finalizar las pruebas para evitar mantener recursos activos innecesariamente.
 
 ---
 
@@ -694,31 +473,23 @@ Esto permitirá relacionar el consumo de recursos con el coste operativo.
 
 ### Cloud Consumer
 
-La empresa u organización que utiliza CloudMaint para gestionar sus activos e incidencias.
-
-**Impacto económico:** reduce la necesidad de realizar una elevada inversión inicial en infraestructura propia y permite adaptar el gasto a los servicios utilizados.
+La empresa u organización que utiliza CloudMaint para gestionar activos e incidencias. La adopción de infraestructura cloud puede reducir inversión inicial y facilitar la adaptación de recursos a la demanda.
 
 ### Cloud Provider
 
-Proveedor encargado de suministrar la infraestructura cloud necesaria para ejecutar CloudMaint.
-
-El proveedor concreto se determinará en posteriores hitos.
-
-**Impacto económico:** factura los recursos utilizados, como procesamiento, almacenamiento o transferencia de datos.
+**Amazon Web Services (AWS)** es el proveedor de infraestructura utilizado en el Hito 3. Ofrece servicios de red (VPC), cómputo (EC2), almacenamiento (EBS) y gestión (IAM y Systems Manager).
 
 ### Cloud Broker
 
-Intermediario que puede facilitar la contratación, integración o gestión de servicios de diferentes proveedores cloud.
-
-CloudMaint no necesita obligatoriamente un broker en su primera versión.
+Un intermediario que puede facilitar la contratación o integración de servicios cloud. CloudMaint no ha utilizado un broker en el despliegue realizado.
 
 ### Cloud Auditor
 
-Entidad responsable de evaluar de forma independiente aspectos relacionados con seguridad, cumplimiento, rendimiento y configuración.
+Entidad o función responsable de evaluar de forma independiente aspectos de seguridad, cumplimiento y configuración de la infraestructura.
 
 ### Cloud Carrier
 
-Proveedor responsable de proporcionar la conectividad entre el consumidor y los servicios desplegados en la nube.
+Proveedor responsable de la conectividad entre los usuarios y los servicios desplegados en la nube.
 
 ---
 
@@ -726,40 +497,30 @@ Proveedor responsable de proporcionar la conectividad entre el consumidor y los 
 
 | Tecnología | Utilización |
 |---|---|
-| Java 21 | Lenguaje principal |
-| Spring Boot | Desarrollo de microservicios |
-| Spring Web | APIs REST |
-| Spring Data JPA | Persistencia |
-| PostgreSQL | Bases de datos |
-| Redis | Infraestructura de caché |
-| Maven | Gestión de dependencias y construcción |
+| Java 21 | Lenguaje de los microservicios |
+| Spring Boot, Spring Web y Spring Data JPA | APIs REST y persistencia |
+| PostgreSQL | Bases de datos de activos e incidencias |
+| Redis | Servicio auxiliar disponible para futuras optimizaciones |
+| Maven | Construcción y pruebas |
 | Docker | Contenerización |
-| Docker Compose | Orquestación del entorno local |
-| GitHub | Repositorio y gestión del proyecto |
+| Docker Compose | Ejecución local y despliegue en EC2 |
+| Nginx | Proxy inverso y servidor de la interfaz en AWS |
+| Git y GitHub | Control de versiones y colaboración |
 | GitHub Actions | Integración continua |
 | GHCR | Registro de imágenes Docker |
-| HTML / CSS / JavaScript | Interfaz web auxiliar |
+| Terraform | Infraestructura como Código |
+| HCP Terraform | Estado remoto y bloqueo del estado |
+| AWS VPC, EC2 y EBS | Red, cómputo y almacenamiento |
+| AWS IAM y Systems Manager | Permisos y acceso administrativo a EC2 |
+| HTML, CSS y JavaScript | Interfaz web auxiliar |
 
-En posteriores hitos podrán incorporarse tecnologías como Kubernetes, Terraform, Prometheus o Grafana.
+Tecnologías como Kubernetes, Prometheus y Grafana quedan como posibles ampliaciones; no forman parte del despliegue implementado en el Hito 3.
 
 ---
 
 ## 15. Gestión del desarrollo
 
-La rama principal del proyecto es:
-
-```text
-main
-```
-
-Las funcionalidades y mejoras se desarrollan mediante ramas independientes, por ejemplo:
-
-```text
-feature/...
-refactor/...
-```
-
-La integración se realiza mediante Pull Requests.
+La rama principal es `main`. El desarrollo se organiza mediante ramas de funcionalidad, como `feature/terraform-iac`, y Pull Requests para integrar los cambios.
 
 Se utilizan commits semánticos:
 
@@ -771,7 +532,7 @@ refactor: refactorización
 test: pruebas
 ```
 
-Las historias de usuario se gestionan mediante GitHub Issues siguiendo el formato:
+Las historias de usuario se gestionan mediante GitHub Issues y siguen el formato:
 
 ```text
 Como [rol],
@@ -779,7 +540,7 @@ quiero [acción],
 para [beneficio].
 ```
 
-Cada historia incluye criterios de aceptación y tareas técnicas.
+Cada historia puede incorporar criterios de aceptación y tareas técnicas.
 
 ---
 
@@ -787,50 +548,212 @@ Cada historia incluye criterios de aceptación y tareas técnicas.
 
 ```text
 CloudMaint/
-│
 ├── asset-service/
 │   ├── src/
 │   ├── Dockerfile
 │   └── pom.xml
-│
 ├── incident-service/
 │   ├── src/
-│   │   └── main/
-│   │       └── resources/
-│   │           └── static/
+│   │   └── main/resources/static/
 │   ├── Dockerfile
 │   └── pom.xml
-│
+├── infra/
+│   └── terraform/
+│       ├── main.tf
+│       ├── providers.tf
+│       ├── variables.tf
+│       ├── outputs.tf
+│       └── modules/
+│           ├── network/
+│           ├── compute/
+│           └── storage/
+├── deploy/
+│   └── aws/
+│       ├── nginx.conf
+│       └── web/
+├── docs/
+│   └── hito3/
+│       ├── README.md
+│       └── capturas/
 ├── .github/
-│   ├── ISSUE_TEMPLATE/
-│   │   └── user_story.md
-│   ├── workflows/
-│   │   └── ci.yml
+│   ├── workflows/ci.yml
 │   ├── checkstyle.xml
+│   ├── ISSUE_TEMPLATE/
 │   └── PULL_REQUEST_TEMPLATE.md
-│
 ├── .env.example
 ├── .gitignore
 ├── compose.yaml
+├── compose.aws.yaml
 └── README.md
 ```
 
+Los archivos `.env`, `*.tfstate`, `*.tfvars` y los directorios locales `.terraform/` no deben incluirse en el repositorio. El archivo `.terraform.lock.hcl` sí debe mantenerse bajo control de versiones.
+
 ---
 
-## 17. Hito 2
+## 17. Hito 2 — Desarrollo, contenerización e integración continua
 
-En este hito se ha completado:
+En el Hito 2 se completó:
 
-- contenerización optimizada de los microservicios;
-- ejecución mediante usuarios no privilegiados;
-- entorno local reproducible con Docker Compose;
-- bases de datos persistentes;
-- redes virtuales aisladas;
-- gestión de configuración mediante variables de entorno;
-- pruebas automatizadas;
-- análisis estático del código y Dockerfiles;
-- integración continua con GitHub Actions;
-- construcción automática de imágenes;
-- publicación de imágenes en GitHub Container Registry;
-- ampliación de la lógica de gestión de incidencias y SLA;
-- interfaz web auxiliar para facilitar la demostración del sistema.
+- Contenerización multi-stage de los microservicios.
+- Ejecución con usuarios no privilegiados.
+- Entorno local reproducible mediante Docker Compose.
+- Redes virtuales y volúmenes persistentes.
+- Variables de entorno para la configuración.
+- Pruebas automatizadas y análisis estático.
+- Integración continua mediante GitHub Actions.
+- Construcción y publicación de imágenes en GHCR.
+- Lógica de incidencias, gravedad, prioridad y SLA.
+- Interfaz web auxiliar para demostración.
+
+---
+
+## 18. Hito 3 — Infraestructura como Código en AWS
+
+### Objetivo
+
+Aprovisionar y comprobar una infraestructura reproducible mediante **Terraform**, desplegar CloudMaint sobre AWS y demostrar la detección y corrección de una desviación de configuración (*drift*).
+
+### Infraestructura y organización
+
+Se implementaron tres módulos Terraform:
+
+- [`network`](infra/terraform/modules/network/): VPC, subredes pública y privada, Internet Gateway, tablas de rutas y Security Group.
+- [`compute`](infra/terraform/modules/compute/): instancia EC2, perfil de instancia y rol IAM para Systems Manager.
+- [`storage`](infra/terraform/modules/storage/): volumen EBS y asociación a EC2.
+
+Configuración de laboratorio:
+
+| Elemento | Configuración |
+|---|---|
+| Proveedor | AWS |
+| Región | `eu-south-2` (Madrid) |
+| VPC | `10.20.0.0/16` |
+| Subred pública | `10.20.1.0/24` |
+| Subred privada | `10.20.2.0/24` |
+| Cómputo | EC2 `c7i-flex.large` |
+| Disco del sistema | 20 GiB EBS gp3 cifrado |
+| Disco de datos | 10 GiB EBS gp3 cifrado |
+| Puerto de entrada | TCP `8082` limitado a una IP `/32` |
+| Administración | AWS Systems Manager, sin SSH público |
+| Estado remoto | HCP Terraform, workspace `cloudmaint-lab` |
+| Modo de ejecución | Local |
+
+La subred privada se definió como parte de la arquitectura de red, pero los contenedores se ejecutaron en una **única EC2 situada en la subred pública**. No se creó NAT Gateway ni base de datos gestionada.
+
+### Aprovisionamiento
+
+Las operaciones se realizaron con:
+
+```bash
+terraform init
+terraform fmt -recursive
+terraform validate
+terraform plan
+terraform apply
+```
+
+El despliegue se realizó en dos etapas:
+
+| Etapa | Recursos creados |
+|---|---:|
+| Red | 12 |
+| Cómputo, almacenamiento e IAM | 6 |
+| **Total** | **18** |
+
+El estado de Terraform se almacenó de forma remota en **HCP Terraform**, evitando guardar archivos de estado local en Git.
+
+### Despliegue de CloudMaint
+
+La instancia ejecutó **seis contenedores** mediante [`compose.aws.yaml`](compose.aws.yaml):
+
+- `asset-service` y `incident-service`, descargados de GHCR.
+- `asset-db` e `incident-db`, basados en PostgreSQL.
+- `redis`, como servicio auxiliar.
+- `nginx`, como proxy inverso y servidor de la interfaz web.
+
+La configuración de Nginx está disponible en [`deploy/aws/nginx.conf`](deploy/aws/nginx.conf). Los servicios internos no exponen puertos públicos; el acceso se concentra en `8082`.
+
+El volumen EBS de datos se formateó con **XFS**, se montó en `/data/cloudmaint` y se configuró en `/etc/fstab` mediante UUID. Se utilizaron directorios separados para las dos bases de datos y Redis.
+
+**La instalación de Docker Compose, el montaje del disco y el arranque de los contenedores se realizaron como pasos de configuración posteriores al aprovisionamiento**. No forman parte de una automatización completa en el `user_data` actual de Terraform.
+
+### Verificación funcional y persistencia
+
+Se comprobó que los seis contenedores estaban activos, las bases de datos y Redis respondían a sus comprobaciones de salud y ambas APIs devolvían respuestas HTTP `200 OK`.
+
+Desde la interfaz se registraron activos e incidencias. Tras reiniciar los contenedores, los datos continuaron disponibles, verificando el uso del volumen EBS persistente.
+
+### Experimento de Reconciler Pattern
+
+Se modificó manualmente en AWS la descripción de la regla de entrada del Security Group correspondiente al puerto `8082`:
+
+```text
+Estado deseado: Acceso web autorizado a CloudMaint
+Cambio manual:  DRIFT-MANUAL-HITO3
+```
+
+Terraform detectó la diferencia mediante `terraform plan`:
+
+```text
+Plan: 0 to add, 1 to change, 0 to destroy.
+```
+
+A continuación se ejecutó `terraform apply` y una nueva planificación confirmó la ausencia de diferencias. Se demostró así la reconciliación **explícita** entre el estado real y el deseado: Terraform no corrige los cambios automáticamente sin ejecutar la operación correspondiente.
+
+### Destrucción controlada
+
+Finalizadas las pruebas, se detuvieron los contenedores, se desmontó el volumen y se comprobó el plan de destrucción:
+
+```text
+Plan: 0 to add, 0 to change, 18 to destroy.
+```
+
+Se ejecutó `terraform destroy`, que finalizó con:
+
+```text
+Destroy complete! Resources: 18 destroyed.
+```
+
+El estado final quedó sin recursos gestionados. **La EC2, los volúmenes EBS y la VPC del laboratorio ya no están desplegados.** Se conserva el workspace de HCP Terraform y el código necesario para una futura reproducción, pero antes de volver a aprovisionar sería necesario disponer otra vez de los permisos IAM adecuados.
+
+### Documentación y evidencias
+
+Todos los detalles técnicos y las capturas del proceso están en:
+
+- [Memoria del Hito 3](docs/hito3/README.md).
+- [Evidencias gráficas](docs/hito3/capturas/).
+- [Configuración Terraform](infra/terraform/).
+- [Docker Compose para AWS](compose.aws.yaml).
+
+---
+
+## 19. Consideraciones de seguridad y reproducibilidad
+
+El despliegue se realizó exclusivamente con fines académicos y de laboratorio.
+
+- Se utilizó un usuario IAM diferente de la cuenta raíz de AWS.
+- Se administró la instancia mediante AWS Systems Manager, sin abrir SSH al exterior.
+- Se restringió el acceso al puerto `8082` a una dirección IP autorizada.
+- PostgreSQL y Redis permanecieron accesibles únicamente desde las redes Docker correspondientes.
+- Los volúmenes EBS se configuraron cifrados.
+- Las contraseñas de las bases de datos se mantuvieron en `.env`, excluido del repositorio.
+- El estado de Terraform se almacenó en HCP Terraform y no se versionó.
+- Al finalizar, se destruyó la infraestructura y se retiraron los permisos de aprovisionamiento creados manualmente para las pruebas.
+
+**Limitaciones del laboratorio:** el acceso web se realizó mediante HTTP sin TLS ni autenticación de usuarios finales; tampoco se incorporaron autoescalado, alta disponibilidad ni gestión automatizada de secretos. Son aspectos a resolver antes de un despliegue de producción.
+
+Para reproducir el despliegue se necesitan una cuenta AWS con permisos apropiados, acceso al workspace remoto de HCP Terraform, configuración del perfil AWS, una IP autorizada en formato `/32` y la posterior preparación de Docker Compose y del volumen EBS. No se deben ejecutar `terraform apply` ni desplegar recursos sin revisar previamente sus costes y el plan generado.
+
+---
+
+## 20. Trabajo futuor
+
+Entre las posibles ampliaciones del proyecto se encuentran:
+
+- Automatizar por completo el despliegue de los contenedores tras aprovisionar EC2.
+- Incorporar HTTPS, autenticación y gestión centralizada de secretos.
+- Implantar observabilidad y métricas mediante Prometheus y Grafana.
+- Evaluar escalado y orquestación mediante Kubernetes.
+- Incorporar mecanismos efectivos de caché con Redis.
+- Añadir pruebas de integración y despliegue continuo sobre un entorno cloud controlado.
