@@ -1,0 +1,109 @@
+
+name: CloudMaint CD
+
+on:
+  workflow_run:
+    workflows:
+      - "CloudMaint CI"
+    types:
+      - completed
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudmaint-cd
+  cancel-in-progress: false
+
+jobs:
+  verify-release:
+    name: Verify CI and release commit
+    runs-on: ubuntu-latest
+
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Identify release
+        env:
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          echo "CI completed successfully."
+          echo "Commit: ${RELEASE_SHA}"
+          echo "Expected GHCR images:"
+          echo "ghcr.io/andrescstro/cloudmaint-asset-service:sha-${RELEASE_SHA}"
+          echo "ghcr.io/andrescstro/cloudmaint-incident-service:sha-${RELEASE_SHA}"
+  
+  audit-terraform:
+    name: Audit Terraform infrastructure
+    runs-on: ubuntu-latest
+    needs: verify-release
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.14.0"
+          terraform_wrapper: false
+          cli_config_credentials_token: ${{ secrets.HCP_TERRAFORM_TOKEN }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-south-2
+
+      - name: Initialize Terraform
+        working-directory: infra/terraform
+        run: terraform init -input=false
+
+      - name: Audit infrastructure state
+        working-directory: infra/terraform
+        env:
+          TF_VAR_allowed_client_cidr: ${{ vars.ALLOWED_CLIENT_CIDR }}
+        shell: bash
+        run: |
+          set +e
+          terraform plan -detailed-exitcode -input=false
+          EXIT_CODE=$?
+          set -e
+
+          case "$EXIT_CODE" in
+            0)
+              echo "Infrastructure matches Terraform configuration."
+              ;;
+            1)
+              echo "::error::Terraform audit failed."
+              exit 1
+              ;;
+            2)
+              echo "::error::Infrastructure changes detected. Deployment blocked."
+              exit 1
+              ;;
+            *)
+              echo "::error::Unexpected Terraform exit code: $EXIT_CODE"
+              exit 1
+              ;;
+          esac
+
