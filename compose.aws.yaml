@@ -19,7 +19,7 @@ services:
       retries: 10
 
   asset-service:
-    image: ghcr.io/andrescstro/cloudmaint-asset-service:latest
+    image: ghcr.io/andrescstro/cloudmaint-asset-service:sha-${CLOUDMAINT_IMAGE_SHA:?Debes indicar CLOUDMAINT_IMAGE_SHA}
     restart: unless-stopped
     environment:
       ASSET_DB_URL: jdbc:postgresql://asset-db:5432/${ASSET_DB_NAME}
@@ -65,7 +65,7 @@ services:
       retries: 10
 
   incident-service:
-    image: ghcr.io/andrescstro/cloudmaint-incident-service:latest
+    image: ghcr.io/andrescstro/cloudmaint-incident-service:sha-${CLOUDMAINT_IMAGE_SHA:?Debes indicar CLOUDMAINT_IMAGE_SHA}
     restart: unless-stopped
     environment:
       INCIDENT_DB_URL: jdbc:postgresql://incident-db:5432/${INCIDENT_DB_NAME}
