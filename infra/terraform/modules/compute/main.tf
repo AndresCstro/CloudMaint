@@ -1,4 +1,3 @@
-
 # Imagen oficial de Amazon Linux 2023
 data "aws_ssm_parameter" "amazon_linux" {
   name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
@@ -55,15 +54,34 @@ resource "aws_instance" "cloudmaint" {
     delete_on_termination = true
   }
 
-  # Instalacion inicial de Docker
+
+  # Instalacion inicial de Docker y Docker Compose
   user_data = <<-EOF
     #!/bin/bash
     set -euxo pipefail
 
-    dnf install -y docker git
+    dnf install -y docker git curl
     systemctl enable --now docker
     usermod -aG docker ec2-user
+
+    # Instalar Docker Compose como plugin
+    mkdir -p /usr/local/lib/docker/cli-plugins
+    curl -fSL --retry 3 https://github.com/docker/compose/releases/download/v5.6.0/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose
+    chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+    # Preparar directorio del proyecto
+    install -d -o ec2-user -g ec2-user /opt/cloudmaint
+
+    docker --version
+    docker compose version
   EOF
+
+  # Conservar la instancia existente durante cambios
+  # posteriores del script de inicializacion.
+  lifecycle {
+    ignore_changes = [user_data]
+  }
+
 
   depends_on = [
     aws_iam_role_policy_attachment.ssm
