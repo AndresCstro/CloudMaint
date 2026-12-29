@@ -41,12 +41,13 @@ El **SLA (Service Level Agreement)** establece el tiempo máximo previsto para r
 
 ## 2. Estado actual del proyecto
 
-Se han completado los **Hitos 2 y 3**:
+Se han completado los **Hitos 2, 3 y 4**:
 
 | Hito | Trabajo realizado | Estado |
 |---|---|---|
 | Hito 2 | Microservicios, Docker, Docker Compose, pruebas, integración continua y publicación en GHCR | Completado |
-| Hito 3 | Infraestructura AWS con Terraform, estado remoto, despliegue, persistencia, reconciliación y destrucción | Completado |
+| Hito 3 | Infraestructura AWS con Terraform, estado remoto, despliegue, persistencia, reconciliación y destrucción del entorno de prueba | Completado |
+| Hito 4 | Despliegue continuo con GitHub Actions, OIDC, auditoría Terraform, AWS SSM, imágenes por SHA y bloqueo ante drift | Completado y validado |
 
 La aplicación dispone de dos microservicios independientes:
 
@@ -55,9 +56,14 @@ La aplicación dispone de dos microservicios independientes:
 
 El sistema permite registrar, consultar y modificar activos; crear incidencias; calcular su gravedad, prioridad y SLA; actualizar su estado; y comprobar el cumplimiento del plazo de resolución. Incorpora una interfaz web auxiliar para realizar estas operaciones.
 
-En el Hito 3 se desplegó y probó CloudMaint en **AWS, región `eu-south-2` (Madrid)**, mediante una instancia EC2 y almacenamiento EBS. Después de verificar el funcionamiento y el *Reconciler Pattern*, se ejecutó **`terraform destroy`**, eliminando los 18 recursos gestionados. **Actualmente no existe un entorno AWS activo de esta práctica**; permanecen el código y las evidencias del despliegue.
+**Estado actual de AWS (29/12/2026):** durante el Hito 3 se desplegó la infraestructura en **AWS `eu-south-2` (España)** y, al finalizar las pruebas de ese hito, se destruyó mediante `terraform destroy`. Para el Hito 4 se volvió a aprovisionar el laboratorio, se comprobó el despliegue continuo y se **detuvo la instancia EC2**, conservando su configuración y los volúmenes EBS para el siguiente hito. Por tanto, la infraestructura **no está destruida actualmente**: está aprovisionada, pero la EC2 está en estado `stopped`.
 
-Para consultar el trabajo completo: [Documentación del Hito 3](docs/hito3/README.md).
+Con la instancia detenida, el cómputo EC2 deja de acumular horas de ejecución, pero EBS y otros recursos pueden seguir generando cargos. El CD requiere una EC2 en ejecución y accesible por SSM para desplegar.
+
+Documentación técnica y evidencias:
+
+- [Hito 3 — Infraestructura como Código](docs/hito3/README.md).
+- [Hito 4 — Despliegue continuo, drift y seguridad](docs/hito4/README.md).
 
 ---
 
@@ -282,12 +288,17 @@ Características principales:
 - Ejecución mediante un usuario sin privilegios (`UID 10001`).
 - Exposición del puerto de cada aplicación: `8081` y `8082`.
 
-Las imágenes construidas por GitHub Actions se publican en GitHub Container Registry (GHCR):
+Las imágenes construidas por GitHub Actions se publican en GitHub Container Registry (GHCR) con las etiquetas `latest` y `sha-<commit>`:
 
 ```text
 ghcr.io/andrescstro/cloudmaint-asset-service:latest
 ghcr.io/andrescstro/cloudmaint-incident-service:latest
+
+ghcr.io/andrescstro/cloudmaint-asset-service:sha-<commit-sha>
+ghcr.io/andrescstro/cloudmaint-incident-service:sha-<commit-sha>
 ```
+
+En **AWS (Hito 4)**, `compose.aws.yaml` utiliza la versión `sha-<commit-sha>` recibida en `CLOUDMAINT_IMAGE_SHA`, evitando depender de la etiqueta mutable `latest`. Estas etiquetas identifican el commit por convención; no equivalen a fijar la imagen mediante su digest OCI.
 
 ---
 
@@ -428,20 +439,36 @@ cd incident-service
 
 ## 11. Integración continua y publicación de imágenes
 
-El pipeline se define en [`.github/workflows/ci.yml`](.github/workflows/ci.yml) y se ejecuta en eventos `push` a `main` y `pull_request` hacia `main`.
+### Integración continua (CI)
+
+El pipeline [`.github/workflows/ci.yml`](.github/workflows/ci.yml) se ejecuta en eventos `push` a `main` y `pull_request` hacia `main`.
 
 Incluye:
 
-1. Análisis de código Java mediante Checkstyle.
-2. Análisis de los Dockerfiles mediante Hadolint.
-3. Validación de `compose.yaml`.
-4. Pruebas automatizadas de ambos microservicios con sus dependencias.
-5. Construcción de imágenes Docker.
-6. Publicación de las imágenes en GHCR **únicamente tras un `push` válido a `main`**.
+1. Análisis de código Java mediante Checkstyle y Dockerfiles mediante Hadolint.
+2. Validación de `compose.yaml`.
+3. Pruebas automatizadas de ambos microservicios con sus dependencias.
+4. Construcción de imágenes Docker.
+5. Publicación de las imágenes en GHCR **únicamente tras un `push` válido a `main`**, con etiquetas `latest` y `sha-<commit>`.
 
 En Pull Requests se construyen las imágenes para validación, pero no se publican en el registro.
 
-Las imágenes disponen de la etiqueta `latest` y etiquetas vinculadas al SHA del commit.
+### Despliegue continuo (CD) — Hito 4
+
+El workflow [`.github/workflows/cd.yml`](.github/workflows/cd.yml) se activa al finalizar correctamente `CloudMaint CI` originada por un `push` a `main` en el mismo repositorio. Selecciona el **SHA exacto del commit validado** por la CI.
+
+1. Verifica el resultado de CI y el origen del evento.
+2. Asume el rol de auditoría AWS mediante **OIDC**, sin almacenar claves AWS permanentes.
+3. Ejecuta `terraform plan -detailed-exitcode` contra el estado remoto de **HCP Terraform**; con código `0` continúa, y con `1` o `2` bloquea el despliegue.
+4. Asume un rol IAM separado para desplegar y verifica que existe una única EC2 de CloudMaint en ejecución y conectada a SSM.
+5. Ejecuta [`deploy/aws/deploy.sh`](deploy/aws/deploy.sh) mediante **AWS Systems Manager Run Command**, sin abrir SSH.
+6. Descarga imágenes de GHCR versionadas por SHA, recrea secuencialmente los microservicios y Nginx y verifica `HTTP 200` en `/api/assets` y `/api/incidents`.
+
+La actualización no recrea PostgreSQL ni Redis. Se comprobó el despliegue automático, su bloqueo ante un *drift* provocado en el Security Group y su recuperación al restaurar la infraestructura. **No se implementó rolling update con réplicas ni rollback automático**; puede existir una breve interrupción durante la sustitución.
+
+**Operación del laboratorio:** cuando EC2 está en `stopped`, un nuevo `push` a `main` puede completar la CI y fallar en la fase de despliegue del CD por ausencia de una instancia en ejecución. Para reanudarlo, primero debe arrancarse EC2 y comprobarse que Terraform no tiene cambios pendientes.
+
+Véase la [memoria y evidencias del Hito 4](docs/hito4/README.md).
 
 ---
 
@@ -506,21 +533,21 @@ Proveedor responsable de la conectividad entre los usuarios y los servicios desp
 | Docker Compose | Ejecución local y despliegue en EC2 |
 | Nginx | Proxy inverso y servidor de la interfaz en AWS |
 | Git y GitHub | Control de versiones y colaboración |
-| GitHub Actions | Integración continua |
+| GitHub Actions | Integración y despliegue continuos (CI/CD) |
 | GHCR | Registro de imágenes Docker |
 | Terraform | Infraestructura como Código |
 | HCP Terraform | Estado remoto y bloqueo del estado |
 | AWS VPC, EC2 y EBS | Red, cómputo y almacenamiento |
-| AWS IAM y Systems Manager | Permisos y acceso administrativo a EC2 |
+| AWS IAM, OIDC y Systems Manager | Roles de mínimo privilegio, credenciales temporales y despliegue remoto sin SSH |
 | HTML, CSS y JavaScript | Interfaz web auxiliar |
 
-Tecnologías como Kubernetes, Prometheus y Grafana quedan como posibles ampliaciones; no forman parte del despliegue implementado en el Hito 3.
+Tecnologías como Kubernetes, Prometheus y Grafana quedan como posibles ampliaciones; no forman parte del despliegue probado en los Hitos 3 y 4.
 
 ---
 
 ## 15. Gestión del desarrollo
 
-La rama principal es `main`. El desarrollo se organiza mediante ramas de funcionalidad, como `feature/terraform-iac`, y Pull Requests para integrar los cambios.
+La rama principal es `main`. El desarrollo se organiza mediante ramas de funcionalidad y documentación, como `feature/terraform-iac`, `feature/hito4-cd` y `docs/hito4-evidencias`, y Pull Requests para integrar los cambios. La implementación del Hito 4 se integró mediante el [PR #19](https://github.com/AndresCstro/CloudMaint/pull/19) y la documentación mediante el [PR #20](https://github.com/AndresCstro/CloudMaint/pull/20).
 
 Se utilizan commits semánticos:
 
@@ -569,14 +596,21 @@ CloudMaint/
 │           └── storage/
 ├── deploy/
 │   └── aws/
+│       ├── deploy.sh
 │       ├── nginx.conf
 │       └── web/
 ├── docs/
-│   └── hito3/
+│   ├── hito3/
+│   │   ├── README.md
+│   │   └── capturas/
+│   └── hito4/
 │       ├── README.md
 │       └── capturas/
 ├── .github/
-│   ├── workflows/ci.yml
+│   ├── workflows/
+│   │   ├── ci.yml
+│   │   ├── cd.yml
+│   │   └── verify-oidc.yml
 │   ├── checkstyle.xml
 │   ├── ISSUE_TEMPLATE/
 │   └── PULL_REQUEST_TEMPLATE.md
@@ -676,7 +710,7 @@ La configuración de Nginx está disponible en [`deploy/aws/nginx.conf`](deploy/
 
 El volumen EBS de datos se formateó con **XFS**, se montó en `/data/cloudmaint` y se configuró en `/etc/fstab` mediante UUID. Se utilizaron directorios separados para las dos bases de datos y Redis.
 
-**La instalación de Docker Compose, el montaje del disco y el arranque de los contenedores se realizaron como pasos de configuración posteriores al aprovisionamiento**. No forman parte de una automatización completa en el `user_data` actual de Terraform.
+**En el Hito 3**, la instalación de Docker Compose, el montaje del disco y el arranque de los contenedores se realizaron como pasos posteriores al aprovisionamiento. **En el Hito 4**, se amplió `user_data` de Terraform para instalar Docker Compose y crear `/opt/cloudmaint` en instancias nuevas. El formato y montaje del volumen EBS, la preparación de `.env` y la clonación inicial del repositorio continúan requiriendo configuración adicional.
 
 ### Verificación funcional y persistencia
 
@@ -715,7 +749,7 @@ Se ejecutó `terraform destroy`, que finalizó con:
 Destroy complete! Resources: 18 destroyed.
 ```
 
-El estado final quedó sin recursos gestionados. **La EC2, los volúmenes EBS y la VPC del laboratorio ya no están desplegados.** Se conserva el workspace de HCP Terraform y el código necesario para una futura reproducción, pero antes de volver a aprovisionar sería necesario disponer otra vez de los permisos IAM adecuados.
+**Al concluir el Hito 3**, el estado final quedó sin recursos gestionados y se eliminaron la EC2, los volúmenes EBS y la VPC de ese despliegue. **Posteriormente, para el Hito 4**, se aprovisionó de nuevo el laboratorio, se comprobó CI/CD y se dejó la nueva EC2 **detenida, no destruida**, conservando el almacenamiento y la configuración Terraform para continuar en el siguiente hito.
 
 ### Documentación y evidencias
 
@@ -728,7 +762,43 @@ Todos los detalles técnicos y las capturas del proceso están en:
 
 ---
 
-## 19. Consideraciones de seguridad y reproducibilidad
+## 19. Hito 4 — Despliegue continuo, auditoría y seguridad
+
+### Objetivo
+
+Implementar y validar un proceso de **Continuous Deployment (CD)** que actualice CloudMaint en AWS automáticamente tras superar la CI de `main`, comprobando previamente que la infraestructura coincide con su estado declarado en Terraform.
+
+### Diseño e implementación
+
+- **GitHub Actions:** [`.github/workflows/cd.yml`](.github/workflows/cd.yml) se activa con `workflow_run` tras una CI satisfactoria originada por `push` a `main`.
+- **GHCR:** ambas imágenes se publican con una etiqueta basada en el SHA del commit y se despliegan utilizando esa referencia.
+- **Auditoría Terraform:** `terraform plan -detailed-exitcode` compara infraestructura y configuración; el código `0` permite continuar, mientras que los códigos `1` y `2` bloquean el CD.
+- **Seguridad:** GitHub Actions utiliza **OIDC** para asumir roles IAM separados de auditoría y despliegue, sin claves AWS de larga duración. El acceso SSM se restringe a las instancias etiquetadas para CloudMaint.
+- **Despliegue:** AWS Systems Manager ejecuta [`deploy/aws/deploy.sh`](deploy/aws/deploy.sh) en EC2. El script descarga las imágenes, recrea secuencialmente los microservicios y Nginx y comprueba la respuesta de las API.
+- **Persistencia:** PostgreSQL y Redis conservan sus contenedores y sus directorios de datos sobre un volumen EBS cifrado y montado en `/data/cloudmaint`.
+
+### Pruebas y resultados
+
+Se verificó el circuito **CI → GHCR → auditoría Terraform → CD por SSM → EC2**. La versión comprobada en EC2 correspondía al commit `ec18b4d3a23e42d15d019ddef52d92477d3ec59b`; ambas API devolvieron `HTTP 200` y los servicios de datos permanecieron activos.
+
+Se realizó además un ensayo de *drift* controlado añadiendo al Security Group la etiqueta externa `DriftDemo=Hito4`. Terraform propuso **una modificación** (`0 to add, 1 to change, 0 to destroy`) y el workflow **bloqueó el despliegue**. Tras eliminar la etiqueta, una nueva auditoría devolvió `No changes` y el CD volvió a completarse correctamente.
+
+### Limitaciones y estado del entorno
+
+La sustitución es secuencial y no garantiza disponibilidad continua; no hay réplicas ni **rollback automático**. El aprovisionamiento inicial todavía requiere configurar el volumen EBS, clonar el repositorio y crear `.env`. Se utiliza HTTP sin TLS en un laboratorio restringido por IP; no debe considerarse un despliegue productivo ni apto para datos personales reales sin controles adicionales.
+
+Finalizadas las pruebas, **EC2 quedó detenida (`stopped`)**, pero la infraestructura y los volúmenes permanecen aprovisionados para el Hito 5. Mientras permanezca detenida, el CD no podrá completar un despliegue en EC2.
+
+### Documentación y evidencias
+
+- [Memoria técnica del Hito 4](docs/hito4/README.md).
+- [Seis capturas de CI, OIDC, CD, despliegue por SHA, bloqueo ante drift y recuperación](docs/hito4/capturas/).
+- [PR #19 — Implementación](https://github.com/AndresCstro/CloudMaint/pull/19).
+- [PR #20 — Documentación](https://github.com/AndresCstro/CloudMaint/pull/20).
+
+---
+
+## 20. Consideraciones de seguridad y reproducibilidad
 
 El despliegue se realizó exclusivamente con fines académicos y de laboratorio.
 
@@ -739,21 +809,26 @@ El despliegue se realizó exclusivamente con fines académicos y de laboratorio.
 - Los volúmenes EBS se configuraron cifrados.
 - Las contraseñas de las bases de datos se mantuvieron en `.env`, excluido del repositorio.
 - El estado de Terraform se almacenó en HCP Terraform y no se versionó.
-- Al finalizar, se destruyó la infraestructura y se retiraron los permisos de aprovisionamiento creados manualmente para las pruebas.
+- En el Hito 3 se destruyó el entorno al terminar las pruebas; para el Hito 4 se creó de nuevo y se detuvo la instancia EC2, conservando el almacenamiento.
+- En el Hito 4 se utilizó OIDC para autenticación de GitHub Actions y roles IAM separados para auditoría y despliegue; `AWS-RunShellScript` ejecuta comandos privilegiados y exige limitar cuidadosamente sus permisos.
 
 **Limitaciones del laboratorio:** el acceso web se realizó mediante HTTP sin TLS ni autenticación de usuarios finales; tampoco se incorporaron autoescalado, alta disponibilidad ni gestión automatizada de secretos. Son aspectos a resolver antes de un despliegue de producción.
 
-Para reproducir el despliegue se necesitan una cuenta AWS con permisos apropiados, acceso al workspace remoto de HCP Terraform, configuración del perfil AWS, una IP autorizada en formato `/32` y la posterior preparación de Docker Compose y del volumen EBS. No se deben ejecutar `terraform apply` ni desplegar recursos sin revisar previamente sus costes y el plan generado.
+Para reproducir el despliegue se necesitan una cuenta AWS con permisos apropiados, acceso al workspace remoto de HCP Terraform, un perfil AWS configurado, una IP cliente autorizada en formato `/32` y la preparación inicial del volumen EBS, el repositorio y `.env`. Docker y Docker Compose están declarados en `user_data` para instancias nuevas. No se deben ejecutar `terraform apply` ni desplegar recursos sin revisar sus costes y el plan generado.
+
+**Advertencia operativa:** el CD requiere una EC2 arrancada, accesible mediante SSM y sin cambios pendientes detectados por Terraform. La IP pública puede variar al detener y arrancar la instancia; si cambia únicamente una salida del estado, puede actualizarse mediante `terraform apply -refresh-only`. Durante el Hito 4 se incorporó `ignore_changes = [user_data]`, por lo que Terraform no detecta posteriores modificaciones de ese atributo en la EC2 existente.
 
 ---
 
-## 20. Trabajo futuro
+## 21. Trabajo futuro
 
 Entre las posibles ampliaciones del proyecto se encuentran:
 
-- Automatizar por completo el despliegue de los contenedores tras aprovisionar EC2.
-- Incorporar HTTPS, autenticación y gestión centralizada de secretos.
-- Implantar observabilidad y métricas mediante Prometheus y Grafana.
+- Automatizar el **bootstrap inicial** de la instancia: formato y montaje EBS, clonación del repositorio, provisión segura de secretos y arranque inicial de contenedores.
+- Incorporar HTTPS/TLS, autenticación de usuarios finales, gestión centralizada y rotación de secretos.
+- Incorporar **rollback** ante errores de despliegue, comprobaciones de salud más completas y despliegue sin interrupciones mediante réplicas.
+- Añadir pruebas de extremo a extremo y políticas de despliegue controlado, especialmente con EC2 detenida.
+- Implantar observabilidad, métricas y alertas mediante Prometheus y Grafana.
 - Evaluar escalado y orquestación mediante Kubernetes.
 - Incorporar mecanismos efectivos de caché con Redis.
-- Añadir pruebas de integración y despliegue continuo sobre un entorno cloud controlado.
+- Definir copias de seguridad, restauración de datos y políticas de conservación y borrado para un eventual entorno productivo.
