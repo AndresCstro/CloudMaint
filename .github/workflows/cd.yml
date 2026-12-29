@@ -108,9 +108,11 @@ jobs:
 
   deploy-aws:
     name: Deploy CloudMaint to AWS
+    if: vars.CLOUDMAINT_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     needs: audit-terraform
     timeout-minutes: 25
+
 
     permissions:
       contents: read

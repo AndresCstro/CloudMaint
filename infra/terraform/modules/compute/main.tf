@@ -79,7 +79,10 @@ resource "aws_instance" "cloudmaint" {
   # Conservar la instancia existente durante cambios
   # posteriores del script de inicializacion.
   lifecycle {
-    ignore_changes = [user_data]
+    ignore_changes = [
+      user_data,
+      associate_public_ip_address
+    ]
   }
 
 
