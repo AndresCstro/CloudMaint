@@ -218,8 +218,9 @@ Las capturas se incorporarán en `docs/hito4/capturas/` con nombres descriptivos
 | `03-ec2-sha-http200.png` | SHA desplegado, imágenes de contenedores y ambas API HTTP 200 |
 | `04-drift-blocked.png` | Auditoría en rojo, cambio de etiqueta detectado y despliegue omitido |
 | `05-cd-recovered.png` | Tres trabajos en verde después de eliminar el drift |
+| `06-oidc-aws-success.png` | Autenticación OIDC de GitHub Actions con AWS verificada correctamente |
 
-Estas evidencias deberán copiarse físicamente a la carpeta antes de cerrar la entrega. No se incluyen credenciales, tokens ni contenido del archivo `.env`.
+Las seis evidencias se encuentran incorporadas en docs/hito4/capturas/. No incluyen credenciales, tokens ni contenido del archivo .env.
 
 ## 11. Conclusiones
 
